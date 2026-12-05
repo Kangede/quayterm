@@ -59,7 +59,8 @@ class Sessions extends EventEmitter {
         if (s.ended) return
         s.authenticated = true
         s.resolveReady?.()
-        this.store.connected(hostId)
+        const updated = this.store.connected(hostId)
+        if (updated) this.event('host-connected', { host: updated })
         if (sftpOnly) {
           this.status(s, 'ready', 'SFTP 已连接')
           return
@@ -114,11 +115,6 @@ class Sessions extends EventEmitter {
               verify(true)
               return
             }
-            if (result.state === 'changed') {
-              s.failure = `主机指纹已改变，已阻止连接。当前 ${result.fingerprint}；原指纹 ${result.previous.join('、')}。请核实后在“已知主机”中移除旧记录。`
-              verify(false)
-              return
-            }
             const challengeId = crypto.randomUUID()
             const timer = setTimeout(() => {
               this.respond(challengeId, false)
@@ -128,10 +124,16 @@ class Sessions extends EventEmitter {
               verify,
               timer,
               key,
+              state: result.state,
+              previous: [...result.previous],
               address: host.address,
               port: host.port
             })
-            this.status(s, 'verifying', '等待确认主机指纹…')
+            this.status(
+              s,
+              'verifying',
+              result.state === 'changed' ? '主机指纹已改变，等待确认…' : '等待确认主机指纹…'
+            )
             this.event('host-verification', { id, challengeId, ...result, name: host.name })
           }
         })
@@ -150,7 +152,8 @@ class Sessions extends EventEmitter {
     const s = this.items.get(c.sessionId)
     try {
       if (accept && s && !s.ended) {
-        this.known.trust(c.address, c.port, c.key)
+        if (c.state === 'changed') this.known.replace(c.address, c.port, c.key, c.previous)
+        else this.known.trust(c.address, c.port, c.key)
         this.status(s, 'authenticating', '正在验证凭证…')
         c.verify(true)
       } else {

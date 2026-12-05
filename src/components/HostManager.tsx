@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { recentHosts } from '../lib/hosts'
 import { App, Button, Checkbox, Dropdown, Input, InputNumber, Select, Tag, Tooltip } from 'antd'
 import {
   AppstoreOutlined,
@@ -108,10 +109,10 @@ export function HostManager({
     setEditing(null)
   }, [page])
   const tags = [...new Set(hosts.flatMap((h) => h.tags))]
-  const sort = settings.sort || 'newest'
+  const sort = settings.sort || 'recent'
   const data = useMemo(
     () =>
-      hosts
+      recentHosts(hosts)
         .filter(
           (h) =>
             `${h.name} ${h.address} ${h.username} ${h.tags.join(' ')} ${h.group}`
@@ -120,13 +121,15 @@ export function HostManager({
             (!tag || h.tags.includes(tag))
         )
         .sort((a, b) =>
-          sort === 'az'
-            ? a.name.localeCompare(b.name)
-            : sort === 'za'
-              ? b.name.localeCompare(a.name)
-              : sort === 'oldest'
-                ? a.createdAt - b.createdAt
-                : b.createdAt - a.createdAt
+          sort === 'recent'
+            ? 0
+            : sort === 'az'
+              ? a.name.localeCompare(b.name)
+              : sort === 'za'
+                ? b.name.localeCompare(a.name)
+                : sort === 'oldest'
+                  ? a.createdAt - b.createdAt
+                  : b.createdAt - a.createdAt
         ),
     [hosts, query, tag, sort]
   )
@@ -168,6 +171,7 @@ export function HostManager({
     { key: 'list', label: '列表', icon: <BarsOutlined /> }
   ]
   const sortItems = [
+    { key: 'recent', label: '最近连接优先' },
     { key: 'az', label: 'A–z' },
     { key: 'za', label: 'Z–a' },
     { type: 'divider' as const },

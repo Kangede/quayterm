@@ -6,7 +6,7 @@ const crypto = require('node:crypto')
 const path = require('node:path').posix
 const { fingerprint } = require('../electron/known-hosts.cjs')
 
-async function nativeProbe({ extraFiles = {} } = {}) {
+async function nativeProbe({ extraFiles = {}, port = 0 } = {}) {
   const key = crypto
     .generateKeyPairSync('rsa', { modulusLength: 2048 })
     .privateKey.export({ type: 'pkcs1', format: 'pem' })
@@ -23,6 +23,7 @@ async function nativeProbe({ extraFiles = {} } = {}) {
   const channels = new Set()
   const input = []
   const dimensions = []
+  const authentications = []
   const attrs = {
     mode: 0o100600,
     size: contents.length,
@@ -41,9 +42,10 @@ async function nativeProbe({ extraFiles = {} } = {}) {
         context.method === 'password' &&
         context.username === 'tester' &&
         context.password === 'native-fixture-not-a-secret'
-      )
+      ) {
+        authentications.push(context.username)
         context.accept()
-      else context.reject(['password'])
+      } else context.reject(['password'])
     })
     client.on('ready', () =>
       client.on('session', (accept) => {
@@ -127,13 +129,17 @@ async function nativeProbe({ extraFiles = {} } = {}) {
       })
     )
   })
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  await new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, '127.0.0.1', resolve)
+  })
   return {
     port: server.address().port,
     fingerprint: fingerprint(utils.parseKey(key).getPublicSSH()),
     text,
     input,
     dimensions,
+    authentications,
     output(data) {
       for (const channel of channels) channel.write(data)
     },

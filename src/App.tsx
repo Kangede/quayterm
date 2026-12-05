@@ -30,6 +30,7 @@ import {
 } from './components/Files'
 import { TerminalWorkspace } from './components/TerminalWorkspace'
 import { Terminals } from './lib/terminals'
+import { recentHosts } from './lib/hosts'
 import {
   addTab,
   changeLayout,
@@ -67,6 +68,9 @@ export default function App() {
     right: null
   })
   const [sftpVisited, setSftpVisited] = useState(false)
+  const [sftpRatio, setSftpRatio] = useState(0.5)
+  const sftpRef = useRef<HTMLDivElement>(null)
+  const sftpDrag = useRef<{ x: number; width: number; ratio: number } | null>(null)
   const [locations, setLocations] = useState({ left: '', right: '' })
   const [fileClipboard, setFileClipboard] = useState<FileClipboard | null>(null)
   const availableClipboard =
@@ -134,14 +138,9 @@ export default function App() {
           setVerification((v) => v.filter((c) => c.id !== event.id))
         if (event.state === 'ready') {
           void refreshKnown()
-          setHosts((h) =>
-            h.map((host) =>
-              current.current.sessions[event.id]?.host.id === host.id
-                ? { ...host, lastConnectedAt: Date.now() }
-                : host
-            )
-          )
         }
+      } else if (event.type === 'host-connected') {
+        setHosts((hosts) => hosts.map((host) => (host.id === event.host.id ? event.host : host)))
       } else if (event.type === 'host-verification')
         setVerification((v) => [...v, event as unknown as Verification])
       else if (event.type === 'transfer') {
@@ -324,9 +323,9 @@ export default function App() {
   const activePane = workspace.panes.find((p) => p.id === workspace.focused)
   const activeSession = activePane?.active ? sessions[activePane.active] : null
   const activeTransfers = transfers.filter((t) => ['running', 'preparing', 'queued'].includes(t.state)).length
-  const recent = [...hosts]
-    .filter((h) => `${h.name} ${h.address} ${h.username}`.toLowerCase().includes(newQuery.toLowerCase()))
-    .sort((a, b) => b.lastConnectedAt - a.lastConnectedAt || b.createdAt - a.createdAt)
+  const recent = recentHosts(hosts).filter((h) =>
+    `${h.name} ${h.address} ${h.username}`.toLowerCase().includes(newQuery.toLowerCase())
+  )
   if (fatal)
     return (
       <div className="fatal">
@@ -527,7 +526,11 @@ export default function App() {
           />
         </div>
         {sftpVisited && (
-          <div className={`sftp-screen ${view !== 'sftp' ? 'hidden-screen' : ''}`}>
+          <div
+            ref={sftpRef}
+            className={`sftp-screen ${view !== 'sftp' ? 'hidden-screen' : ''}`}
+            style={{ gridTemplateColumns: `minmax(0, ${sftpRatio}fr) 7px minmax(0, ${1 - sftpRatio}fr)` }}
+          >
             <FilePane
               showHiddenDefault={settings.showHidden !== false}
               clipboard={availableClipboard}
@@ -550,7 +553,52 @@ export default function App() {
               onLocation={(left) => setLocations((p) => ({ ...p, left }))}
               refreshToken={refreshToken}
             />
-            <div className="sftp-divider">
+            <div
+              className="sftp-divider"
+              role="separator"
+              aria-label="调整 SFTP 面板宽度"
+              aria-orientation="vertical"
+              aria-valuemin={20}
+              aria-valuemax={80}
+              aria-valuenow={Math.round(sftpRatio * 100)}
+              tabIndex={0}
+              onPointerDown={(e) => {
+                if (e.button !== 0 || !sftpRef.current) return
+                e.preventDefault()
+                e.currentTarget.setPointerCapture(e.pointerId)
+                sftpDrag.current = { x: e.clientX, width: sftpRef.current.clientWidth - 7, ratio: sftpRatio }
+              }}
+              onPointerMove={(e) => {
+                const drag = sftpDrag.current
+                if (drag)
+                  setSftpRatio(Math.max(0.2, Math.min(0.8, drag.ratio + (e.clientX - drag.x) / drag.width)))
+              }}
+              onPointerUp={(e) => {
+                sftpDrag.current = null
+                if (e.currentTarget.hasPointerCapture(e.pointerId))
+                  e.currentTarget.releasePointerCapture(e.pointerId)
+              }}
+              onPointerCancel={() => {
+                sftpDrag.current = null
+              }}
+              onLostPointerCapture={() => {
+                sftpDrag.current = null
+              }}
+              onDoubleClick={() => setSftpRatio(0.5)}
+              onKeyDown={(e) => {
+                if (!['ArrowLeft', 'ArrowRight', 'Home', 'End', 'Enter'].includes(e.key)) return
+                e.preventDefault()
+                setSftpRatio((ratio) =>
+                  e.key === 'Home'
+                    ? 0.2
+                    : e.key === 'End'
+                      ? 0.8
+                      : e.key === 'Enter'
+                        ? 0.5
+                        : Math.max(0.2, Math.min(0.8, ratio + (e.key === 'ArrowLeft' ? -0.05 : 0.05)))
+                )
+              }}
+            >
               <SwapOutlined />
             </div>
             <FilePane
@@ -711,20 +759,23 @@ export default function App() {
         </div>
       )}
       <Modal
-        title="确认 SSH 主机指纹"
+        title={verification[0]?.state === 'changed' ? 'SSH 主机指纹已改变' : '确认 SSH 主机指纹'}
         open={verification.length > 0}
         closable={false}
         maskClosable={false}
-        okText="信任并连接"
+        okText={verification[0]?.state === 'changed' ? '替换指纹并连接' : '信任并连接'}
+        okButtonProps={{ danger: verification[0]?.state === 'changed' }}
         cancelText="取消连接"
         onOk={async () => {
           const item = verification[0]
+          if (!item) return
           setVerification((v) => v.slice(1))
           await window.quay.invoke('hostVerify', { challengeId: item.challengeId, accept: true })
           await refreshKnown()
         }}
         onCancel={async () => {
           const item = verification[0]
+          if (!item) return
           setVerification((v) => v.slice(1))
           await window.quay.invoke('hostVerify', { challengeId: item.challengeId, accept: false })
         }}
@@ -734,7 +785,21 @@ export default function App() {
             <FingerprintOutlined />
           </div>
           <h3>{verification[0]?.name}</h3>
-          <p>首次连接 {verification[0]?.label}。请核对主机指纹。</p>
+          {verification[0]?.state === 'changed' ? (
+            <>
+              <p>
+                {verification[0]?.label}{' '}
+                的主机密钥与保存的记录不同。可能是服务器重装或密钥更换，也可能是连接被冒充。请核实新指纹后再替换。
+              </p>
+              <b>原指纹</b>
+              {[...new Set(verification[0].previous)].map((fingerprint) => (
+                <code key={fingerprint}>{fingerprint}</code>
+              ))}
+              <b>新指纹</b>
+            </>
+          ) : (
+            <p>首次连接 {verification[0]?.label}。请核对主机指纹。</p>
+          )}
           <code>{verification[0]?.fingerprint}</code>
           <small>{verification[0]?.algorithm}</small>
         </div>

@@ -22,10 +22,13 @@ import {
   DownloadOutlined,
   DeleteOutlined,
   InfoCircleOutlined,
-  ExportOutlined
+  ExportOutlined,
+  LoadingOutlined
 } from '@ant-design/icons'
 import type { FileEntry, FileList, Host, Session } from '../types'
 import { HostIcon } from './HostManager'
+import { recentHosts } from '../lib/hosts'
+import { compareFiles, fileType, type FileSort } from '../lib/file-sort'
 import {
   fileTreeRows,
   displayedFilePaths,
@@ -54,7 +57,9 @@ export type FilePaneSnapshot = {
   filtering: boolean
   hidden: boolean
   expanded: Record<string, FileEntry[]>
-  sort: string
+  sort: FileSort
+  sortDirection?: 'asc' | 'desc'
+  columnWidths?: number[] | null
   history: string[]
   scrollTop: number
   refreshToken?: number
@@ -105,7 +110,7 @@ export function EndpointPicker({
       </div>
       <h3>主机</h3>
       <div className="endpoint-hosts">
-        {hosts
+        {recentHosts(hosts)
           .filter((h) => `${h.name} ${h.address}`.toLowerCase().includes(query.toLowerCase()))
           .map((h) => (
             <button className="endpoint-host" key={h.id} onClick={() => onSelect(h)}>
@@ -172,7 +177,27 @@ export function FilePane({
   const [filtering, setFiltering] = useState(saved?.filtering || false)
   const [hidden, setHidden] = useState(saved?.hidden ?? showHiddenDefault)
   const [expanded, setExpanded] = useState<Record<string, FileEntry[]>>(saved?.expanded || {})
-  const [sort, setSort] = useState(saved?.sort || 'name')
+  const [sort, setSort] = useState<FileSort>(saved?.sort || 'name')
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>(saved?.sortDirection || 'asc')
+  const [columnWidths, setColumnWidths] = useState<number[] | null>(saved?.columnWidths || null)
+  const columnHeader = useRef<HTMLDivElement>(null)
+  const columnDrag = useRef<{ index: number; x: number; widths: number[] } | null>(null)
+  const [expanding, setExpanding] = useState<string[]>([])
+  const loading = busy || expanding.length > 0
+  const columns: { key: FileSort; label: string; min: number }[] = [
+    { key: 'name', label: '名称', min: 150 },
+    { key: 'date', label: '修改日期', min: 110 },
+    { key: 'size', label: '大小', min: 64 },
+    { key: 'type', label: '类型', min: 64 }
+  ]
+  function measuredColumns() {
+    return Array.from(columnHeader.current?.children || []).map((cell) => cell.getBoundingClientRect().width)
+  }
+  function resizeColumn(index: number, width: number, widths: number[]) {
+    setColumnWidths(
+      widths.map((value, i) => (i === index ? Math.max(columns[i].min, Math.min(1600, width)) : value))
+    )
+  }
   const [operation, setOperation] = useState<{ action: string; name: string; path: string } | null>(null)
   const [opBusy, setOpBusy] = useState(false)
   const operationPending = useRef(false)
@@ -197,6 +222,8 @@ export function FilePane({
       hidden,
       expanded,
       sort,
+      sortDirection,
+      columnWidths,
       history,
       scrollTop: scrollTop.current,
       refreshToken: loadedRefresh.current
@@ -233,6 +260,8 @@ export function FilePane({
     const gen = ++generation.current
     const inputRevision = pathInputRevision.current
     setBusy(true)
+    setExpanding([])
+    setContext(null)
     setError('')
     try {
       const result = await window.quay.invoke<FileList>('filesList', { endpoint, path: p })
@@ -281,6 +310,8 @@ export function FilePane({
   }
   useEffect(() => {
     generation.current++
+    setBusy(false)
+    setExpanding([])
     if (restored.current) {
       restored.current = false
       return () => {
@@ -322,16 +353,8 @@ export function FilePane({
         .filter(
           (e) => (hidden || !e.name.startsWith('.')) && e.name.toLowerCase().includes(filter.toLowerCase())
         )
-        .sort(
-          (a, b) =>
-            Number(b.isDirectory) - Number(a.isDirectory) ||
-            (sort === 'size'
-              ? b.size - a.size
-              : sort === 'date'
-                ? b.modified - a.modified
-                : a.name.localeCompare(b.name, 'zh-CN', { numeric: true }))
-        ),
-    [list, hidden, filter, sort]
+        .sort(compareFiles(sort, sortDirection)),
+    [list, hidden, filter, sort, sortDirection]
   )
   const fileRows = useMemo(
     () => fileTreeRows(visible, compact ? expanded : {}, hidden),
@@ -359,12 +382,15 @@ export function FilePane({
       return
     }
     const gen = generation.current
+    setExpanding((paths) => [...paths, e.path])
     try {
       const next = await window.quay.invoke<FileList>('filesList', { endpoint, path: e.path })
       if (gen !== generation.current) return
       setExpanded((old) => ({ ...old, [e.path]: next.entries }))
     } catch (e: any) {
       if (gen === generation.current) message.error(e.message)
+    } finally {
+      if (gen === generation.current) setExpanding((paths) => paths.filter((path) => path !== e.path))
     }
   }
   function remove(paths = selected) {
@@ -640,15 +666,7 @@ export function FilePane({
                 {entry.modified ? new Date(entry.modified).toLocaleString('zh-CN', { hour12: false }) : '—'}
               </span>
               <span className="file-size">{entry.isDirectory ? '—' : formatSize(entry.size)}</span>
-              <span className="file-type">
-                {entry.isSymlink
-                  ? '链接'
-                  : entry.isDirectory
-                    ? '文件夹'
-                    : entry.name.split('.').length > 1
-                      ? entry.name.split('.').pop()
-                      : '文件'}
-              </span>
+              <span className="file-type">{fileType(entry)}</span>
             </>
           )}
         </div>
@@ -731,6 +749,7 @@ export function FilePane({
           />
         </Tooltip>
         <Dropdown
+          disabled={loading || !canLoad}
           trigger={['click']}
           menu={{
             items: [
@@ -822,79 +841,181 @@ export function FilePane({
         </div>
       ) : (
         <>
-          {!compact && (
-            <div className="file-columns">
-              <button onClick={() => setSort('name')}>
-                名称 <DownOutlined />
-              </button>
-              <button onClick={() => setSort('date')}>修改日期</button>
-              <button onClick={() => setSort('size')}>大小</button>
-              <span>类型</span>
-            </div>
-          )}
-          {error && (
-            <div className="file-error">
-              {error}
-              <Button type="link" onClick={() => load(pathInput)}>
-                重试
-              </Button>
-            </div>
-          )}
-          <div
-            className="file-rows"
-            ref={rowsRef}
-            onScroll={(e) => {
-              scrollTop.current = e.currentTarget.scrollTop
-            }}
-            role="table"
-            aria-label={`${label}文件列表`}
-            tabIndex={0}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              showContext(undefined, e.clientX, e.clientY)
-            }}
-            onKeyDown={(e) => {
-              if ((e.ctrlKey || e.metaKey) && e.key === 'a') {
-                e.preventDefault()
-                e.stopPropagation()
-                // Select the current directory's entries as before; selecting
-                // a directory already includes its contents in file operations.
-                setSelection({
-                  selected: visible.map((entry) => entry.path),
-                  anchor: visible[0]?.path || null
-                })
-              } else if ((e.ctrlKey || e.metaKey) && ['c', 'v'].includes(e.key.toLowerCase())) {
-                e.preventDefault()
-                e.stopPropagation()
-                void action(e.key.toLowerCase() === 'c' ? 'copy' : 'paste')
-              } else if (e.key === 'Delete') {
-                e.preventDefault()
-                remove()
-              } else if (e.key === 'F2') {
-                e.preventDefault()
-                action('rename')
-              }
-            }}
-          >
-            {list && list.parent !== list.path && (
-              <div
-                className="file-row parent-row"
-                role="row"
-                tabIndex={0}
-                onDoubleClick={() => load(list.parent)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void load(list.parent)
-                }}
-              >
-                <span className="file-name">
-                  <FolderOutlined className="folder-icon" />
-                  ..
-                </span>
+          <div className="file-content" aria-busy={loading}>
+            {error && (
+              <div className="file-error">
+                {error}
+                <Button type="link" onClick={() => load(pathInput)}>
+                  重试
+                </Button>
               </div>
             )}
-            {fileRows.map((entry) => row(entry))}
-            {list && !visible.length && !busy && (
-              <div className="file-empty">{filter ? '没有匹配的文件' : '此文件夹为空'}</div>
+            <div
+              className="file-rows"
+              inert={loading}
+              ref={rowsRef}
+              onScroll={(e) => {
+                scrollTop.current = e.currentTarget.scrollTop
+              }}
+              role="table"
+              aria-label={`${label}文件列表`}
+              tabIndex={0}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                showContext(undefined, e.clientX, e.clientY)
+              }}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'a') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  // Select the current directory's entries as before; selecting
+                  // a directory already includes its contents in file operations.
+                  setSelection({
+                    selected: visible.map((entry) => entry.path),
+                    anchor: visible[0]?.path || null
+                  })
+                } else if ((e.ctrlKey || e.metaKey) && ['c', 'v'].includes(e.key.toLowerCase())) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  void action(e.key.toLowerCase() === 'c' ? 'copy' : 'paste')
+                } else if (e.key === 'Delete') {
+                  e.preventDefault()
+                  remove()
+                } else if (e.key === 'F2') {
+                  e.preventDefault()
+                  action('rename')
+                }
+              }}
+            >
+              <div
+                className="file-table"
+                style={
+                  !compact
+                    ? ({
+                        minWidth: columnWidths ? columnWidths.reduce((sum, width) => sum + width, 0) : 475,
+                        '--file-columns': columnWidths
+                          ? columnWidths.map((width) => `${width}px`).join(' ')
+                          : 'minmax(150px, 1fr) 170px 82px 73px'
+                      } as React.CSSProperties)
+                    : undefined
+                }
+              >
+                {!compact && (
+                  <div className="file-columns" ref={columnHeader} role="row">
+                    {columns.map((column, index) => (
+                      <div
+                        className="file-column"
+                        key={column.key}
+                        role="columnheader"
+                        aria-sort={
+                          sort !== column.key ? 'none' : sortDirection === 'asc' ? 'ascending' : 'descending'
+                        }
+                      >
+                        <button
+                          aria-label={column.label}
+                          onClick={() => {
+                            setSortDirection(sort === column.key && sortDirection === 'asc' ? 'desc' : 'asc')
+                            setSort(column.key)
+                          }}
+                        >
+                          {column.label}
+                          {sort === column.key && (
+                            <DownOutlined
+                              style={{ transform: sortDirection === 'asc' ? 'rotate(180deg)' : undefined }}
+                            />
+                          )}
+                        </button>
+                        <span
+                          className="file-column-resizer"
+                          role="separator"
+                          aria-label={`调整${column.label}列宽`}
+                          aria-orientation="vertical"
+                          tabIndex={0}
+                          aria-valuemin={column.min}
+                          aria-valuemax={1600}
+                          aria-valuenow={columnWidths ? Math.round(columnWidths[index]) : undefined}
+                          onPointerDown={(e) => {
+                            if (e.button !== 0) return
+                            e.preventDefault()
+                            e.stopPropagation()
+                            e.currentTarget.setPointerCapture(e.pointerId)
+                            columnDrag.current = { index, x: e.clientX, widths: measuredColumns() }
+                          }}
+                          onPointerMove={(e) => {
+                            const drag = columnDrag.current
+                            if (drag)
+                              resizeColumn(
+                                drag.index,
+                                drag.widths[drag.index] + e.clientX - drag.x,
+                                drag.widths
+                              )
+                          }}
+                          onPointerUp={(e) => {
+                            columnDrag.current = null
+                            if (e.currentTarget.hasPointerCapture(e.pointerId))
+                              e.currentTarget.releasePointerCapture(e.pointerId)
+                          }}
+                          onPointerCancel={() => {
+                            columnDrag.current = null
+                          }}
+                          onLostPointerCapture={() => {
+                            columnDrag.current = null
+                          }}
+                          onDoubleClick={() => setColumnWidths(null)}
+                          onKeyDown={(e) => {
+                            if (!['ArrowLeft', 'ArrowRight', 'Enter'].includes(e.key)) return
+                            e.preventDefault()
+                            e.stopPropagation()
+                            if (e.key === 'Enter') setColumnWidths(null)
+                            else {
+                              const widths = measuredColumns()
+                              resizeColumn(index, widths[index] + (e.key === 'ArrowLeft' ? -16 : 16), widths)
+                            }
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {list && list.parent !== list.path && (
+                  <div
+                    className="file-row parent-row"
+                    role="row"
+                    tabIndex={0}
+                    onDoubleClick={() => load(list.parent)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') void load(list.parent)
+                    }}
+                  >
+                    <span className="file-name">
+                      <FolderOutlined className="folder-icon" />
+                      ..
+                    </span>
+                  </div>
+                )}
+                {fileRows.map((entry) => row(entry))}
+                {list && !visible.length && !loading && (
+                  <div className="file-empty">{filter ? '没有匹配的文件' : '此文件夹为空'}</div>
+                )}
+              </div>
+            </div>
+            {loading && (
+              <div
+                className="file-loading"
+                role="status"
+                aria-label="正在加载文件列表"
+                onDragOver={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                }}
+                onDrop={(e) => {
+                  e.preventDefault()
+                  e.stopPropagation()
+                }}
+              >
+                <LoadingOutlined spin aria-hidden="true" />
+                <span>正在加载…</span>
+              </div>
             )}
           </div>
           <footer className="file-footer">

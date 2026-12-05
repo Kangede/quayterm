@@ -86,12 +86,13 @@ class Store {
     if (h) {
       h.lastConnectedAt = Date.now()
       this.save()
+      return this.publicHost(h)
     }
   }
   settings(input) {
     const allowed = {
       view: ['grid', 'list'],
-      sort: ['az', 'za', 'newest', 'oldest'],
+      sort: ['recent', 'az', 'za', 'newest', 'oldest'],
       terminalTheme: Object.keys(require('../shared/terminal-themes.json'))
     }
     for (const key of Object.keys(allowed))

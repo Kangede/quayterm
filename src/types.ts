@@ -76,6 +76,8 @@ export type Verification = {
   label: string
   fingerprint: string
   algorithm: string
+  state: 'unknown' | 'changed'
+  previous: string[]
 }
 export type AppEvent = { type: string; [key: string]: any }
 declare global {

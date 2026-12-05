@@ -94,6 +94,20 @@ test('native file selection spans expanded SFTP branches and follows flat-list s
     await row('b.txt').click({ modifiers: ['Shift'] })
     await expect.poll(() => selectedPaths(pane)).toEqual(paths(['b.txt', 'c.txt']))
     await pane.getByRole('button', { name: '大小', exact: true }).click()
+    await expect(pane.getByRole('columnheader').filter({ hasText: '大小' })).toHaveAttribute(
+      'aria-sort',
+      'ascending'
+    )
+    await row('a.txt').click()
+    await row('b.txt').click({ modifiers: ['Shift'] })
+    await expect.poll(() => selectedPaths(pane)).toEqual(paths(['a.txt', 'c.txt', 'b.txt']))
+    // A second click selects descending order; retain the original reverse
+    // range and Ctrl/Command-toggle checks in addition to the new ascending case.
+    await pane.getByRole('button', { name: '大小', exact: true }).click()
+    await expect(pane.getByRole('columnheader').filter({ hasText: '大小' })).toHaveAttribute(
+      'aria-sort',
+      'descending'
+    )
     await row('b.txt').click()
     await row('a.txt').click({ modifiers: ['Shift'] })
     await expect.poll(() => selectedPaths(pane)).toEqual(paths(['b.txt', 'c.txt', 'a.txt']))

@@ -59,6 +59,37 @@ class KnownHosts {
     this.store.save()
     return entry
   }
+  replace(address, port, key, previous) {
+    const result = this.check(address, port, key)
+    // Another explicitly confirmed connection may already trust this key.
+    if (result.state === 'trusted') return result.entry
+    const expected = [...new Set(previous)].sort()
+    const actual = [...new Set(result.previous)].sort()
+    if (
+      result.state !== 'changed' ||
+      !expected.length ||
+      expected.length !== actual.length ||
+      expected.some((value, index) => value !== actual[index])
+    )
+      throw new Error('已知主机记录已更新，请重新连接并核对指纹')
+    const entry = {
+      id: crypto.randomUUID(),
+      label: result.label,
+      algorithm: result.algorithm,
+      fingerprint: result.fingerprint,
+      publicKey: key.toString('base64'),
+      createdAt: Date.now()
+    }
+    const before = this.list()
+    this.store.data.knownHosts = [...before.filter((k) => !matches(k.label, result.label)), entry]
+    try {
+      this.store.save()
+    } catch (error) {
+      this.store.data.knownHosts = before
+      throw error
+    }
+    return entry
+  }
   remove(id) {
     this.store.data.knownHosts = this.list().filter((k) => k.id !== id)
     this.store.save()

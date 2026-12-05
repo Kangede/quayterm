@@ -1201,9 +1201,10 @@ kbd {
   grid-column: span 2;
 }
 .sftp-screen {
-  display: flex;
+  display: grid;
   flex: 1;
   min-width: 0;
+  min-height: 0;
 }
 .file-pane {
   display: flex;
@@ -1274,11 +1275,14 @@ kbd {
 .file-columns,
 .file-row {
   display: grid;
-  grid-template-columns: minmax(150px, 1fr) 170px 82px 73px;
+  grid-template-columns: var(--file-columns, minmax(150px, 1fr) 170px 82px 73px);
   align-items: center;
   min-height: 36px;
 }
 .file-columns {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   min-height: 36px;
   background: #e7eef2;
   border-bottom: 1px solid #dfe8ed;
@@ -1299,9 +1303,28 @@ kbd {
   justify-content: space-between;
   border-right: 1px solid #dde5ea;
   height: 100%;
+  width: 100%;
+  min-width: 0;
+  white-space: nowrap;
 }
-.file-columns > span {
-  padding-left: 13px;
+.file-column {
+  position: relative;
+  height: 100%;
+  min-width: 0;
+}
+.file-column-resizer {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.file-column-resizer:hover,
+.file-column-resizer:focus-visible {
+  background: #61a9ce;
+  outline: none;
 }
 .file-columns button .anticon {
   font-size: 8px;
@@ -1314,13 +1337,42 @@ kbd {
   scrollbar-color: #cbd7df transparent;
   outline: none;
 }
+.file-content {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.file-loading {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: rgb(12 23 36 / 18%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 12px;
+  color: #226f9b;
+  font-size: 12px;
+  cursor: progress;
+}
+.file-loading > .anticon {
+  font-size: 30px;
+}
+.terminal-files .file-loading {
+  color: #b8d6ea;
+  background: rgb(0 0 0 / 24%);
+}
 .file-row {
   font-size: 11px;
   color: #5e7384;
   user-select: none;
   cursor: default;
   border-radius: 5px;
-  margin: 1px 5px;
+  margin: 1px 0;
 }
 .file-row:hover {
   background: #e3ebef;
@@ -1415,11 +1467,18 @@ kbd {
   word-break: break-word;
 }
 .sftp-divider {
-  width: 5px;
+  width: 7px;
   flex-shrink: 0;
   background: #d8e3e9;
   position: relative;
   z-index: 1;
+  cursor: col-resize;
+  touch-action: none;
+}
+.sftp-divider:hover,
+.sftp-divider:focus-visible {
+  background: #88b5cc;
+  outline: none;
 }
 .sftp-divider > .anticon {
   position: absolute;
@@ -1886,18 +1945,6 @@ kbd {
   .host-editor {
     width: 300px;
     min-width: 300px;
-  }
-  .file-columns,
-  .file-row {
-    grid-template-columns: minmax(100px, 1fr) 100px 68px;
-  }
-  .file-type,
-  .file-columns > span:last-child {
-    display: none;
-  }
-  .file-date {
-    font-size: 9px;
-    max-width: 98px;
   }
   .workspace-drag-tip {
     display: none;
