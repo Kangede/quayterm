@@ -373,6 +373,8 @@ test('changed SSH fingerprints show old and new values; cancel preserves trust a
   await expect(dialog).toContainText(old)
   await expect(dialog).toContainText(probes[0].fingerprint)
   expect(probes[0].authentications).toEqual([])
+  // Wait for the opening motion before capturing the visible confirmation.
+  await dialog.getByRole('button', { name: '取消连接', exact: true }).hover()
   await page.screenshot({ path: test.info().outputPath('changed-fingerprint.png'), animations: 'disabled' })
   await dialog.getByRole('button', { name: '取消连接', exact: true }).click()
   await expect(screen.locator('.file-pane').nth(1)).toContainText('连接不可用')
